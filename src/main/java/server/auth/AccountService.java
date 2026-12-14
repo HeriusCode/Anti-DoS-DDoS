@@ -4,7 +4,6 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Statement;
 import java.util.Arrays;
 import java.util.Locale;
 import server.config.DatabaseConfig;
@@ -19,18 +18,7 @@ public final class AccountService {
 
     public synchronized void initialize() throws SQLException {
         if (initialized) return;
-        try (Connection ignored = config.connect()) {
-            // The normal path needs no administrative connection.
-        } catch (SQLException exception) {
-            if (!"3D000".equals(exception.getSQLState())) throw exception;
-            try (Connection connection = config.connectAdministration();
-                 Statement statement = connection.createStatement()) {
-                // Identifier is validated by DatabaseConfig before interpolation.
-                statement.executeUpdate("CREATE DATABASE \"" + config.databaseName() + "\"");
-            } catch (SQLException createError) {
-                if (!"42P04".equals(createError.getSQLState())) throw createError;
-            }
-        }
+        // Supabase provisions the database. The application only migrates its tables.
         DatabaseSchema.initialize(config);
         initialized = true;
     }
@@ -101,7 +89,7 @@ public final class AccountService {
         if ("28P01".equals(state) || "28000".equals(state)) {
             return "Sai tài khoản PostgreSQL. Kiểm tra config/database.properties.";
         }
-        if ("42501".equals(state)) return "Tài khoản PostgreSQL chưa có quyền tạo database/bảng.";
+        if ("42501".equals(state)) return "Tài khoản PostgreSQL chưa có quyền tạo bảng.";
         return "Không kết nối được PostgreSQL. Kiểm tra dịch vụ, cổng và config/database.properties.";
     }
 }

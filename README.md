@@ -19,13 +19,12 @@ mvn clean javafx:run
 mật khẩu (8–128 ký tự) và xác nhận mật khẩu. Sau khi đăng ký thành công,
 đăng nhập bằng tên đăng nhập hoặc email để vào Dashboard.
 
-Chạy PostgreSQL trước khi mở ứng dụng. Cấu hình kết nối trong
-`config/database.properties` (file cục bộ được Git bỏ qua); xem mẫu ở
-`config/database.example.properties`. Mặc định kết nối `localhost:5432`,
-database `dos_protection_lab`, user `postgres`. Có thể ghi đè qua các biến
-`LAB_DB_HOST`, `LAB_DB_PORT`, `LAB_DB_NAME`, `LAB_DB_USER`, `LAB_DB_PASSWORD`.
-Nếu database chưa tồn tại, ứng dụng tạo database riêng và bảng `lab_accounts`;
-user PostgreSQL cần có quyền tạo database trong lần đầu.
+Cấu hình Supabase PostgreSQL trong `config/database.properties` (file cục bộ
+được Git bỏ qua); xem mẫu tại `config/database.example.properties`. Dùng URL
+JDBC của Supabase pooler và thêm `sslmode=require`. Có thể ghi đè bằng các biến
+`LAB_DB_URL`, `LAB_DB_USER`, `LAB_DB_PASSWORD`. Supabase provision database;
+ứng dụng chỉ tự động tạo/cập nhật các bảng trong schema `public`, không yêu cầu
+quyền tạo database.
 
 Mật khẩu tài khoản ứng dụng được băm PBKDF2-HMAC-SHA256 với salt riêng;
 không lưu mật khẩu gốc. Tên đăng nhập và email là duy nhất (không phân biệt

@@ -10,24 +10,20 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.Properties;
 
-/** Local PostgreSQL settings; credentials are never shipped in application resources. */
+/** PostgreSQL/Supabase settings; credentials are never shipped in application resources. */
 public final class DatabaseConfig {
-    private final String host;
-    private final int port;
-    private final String database;
+    private final String url;
     private final Properties connectionProperties = new Properties();
 
-    private DatabaseConfig(Properties settings) {
-        host = value(settings, "db.host", "LAB_DB_HOST", "localhost");
-        port = Integer.parseInt(value(settings, "db.port", "LAB_DB_PORT", "5432"));
-        database = value(settings, "db.name", "LAB_DB_NAME", "dos_protection_lab");
-        if (!database.matches("[a-zA-Z_][a-zA-Z0-9_]{0,62}") || port < 1 || port > 65535) {
-            throw new IllegalArgumentException("Tên database hoặc cổng PostgreSQL không hợp lệ.");
+    private DatabaseConfig(Properties settings) throws IOException {
+        url = requiredValue(settings, "db.url", "LAB_DB_URL");
+        if (!url.startsWith("jdbc:postgresql://")) {
+            throw new IOException("db.url must be a PostgreSQL JDBC URL");
         }
-        connectionProperties.setProperty("user", value(settings, "db.user", "LAB_DB_USER", "postgres"));
-        connectionProperties.setProperty("password", value(settings, "db.password", "LAB_DB_PASSWORD", ""));
-        connectionProperties.setProperty("connectTimeout", "5");
-        connectionProperties.setProperty("socketTimeout", "10");
+        connectionProperties.setProperty("user", requiredValue(settings, "db.user", "LAB_DB_USER"));
+        connectionProperties.setProperty("password", requiredValue(settings, "db.password", "LAB_DB_PASSWORD"));
+        connectionProperties.setProperty("connectTimeout", "10");
+        connectionProperties.setProperty("socketTimeout", "30");
         connectionProperties.setProperty("ApplicationName", "DoS Protection Lab Server");
     }
 
@@ -43,22 +39,21 @@ public final class DatabaseConfig {
     }
 
     public Connection connect() throws SQLException {
-        return connect(database);
+        return DriverManager.getConnection(url, connectionProperties);
     }
-
-    public Connection connectAdministration() throws SQLException {
-        return connect("postgres");
-    }
-
-    private Connection connect(String name) throws SQLException {
-        return DriverManager.getConnection("jdbc:postgresql://" + host + ":" + port + "/" + name,
-                connectionProperties);
-    }
-
-    public String databaseName() { return database; }
 
     private static String value(Properties settings, String key, String environment, String fallback) {
         String override = System.getenv(environment);
         return override == null ? settings.getProperty(key, fallback) : override;
+    }
+
+    private static String requiredValue(Properties settings, String key, String environment)
+            throws IOException {
+        String result = value(settings, key, environment, "");
+        if (result == null || result.isBlank()) {
+            throw new IOException("Missing database setting: " + key
+                    + " (or environment variable " + environment + ")");
+        }
+        return result.strip();
     }
 }
