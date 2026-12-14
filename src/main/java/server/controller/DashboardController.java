@@ -2,8 +2,10 @@ package server.controller;
 
 import java.awt.Desktop;
 import java.io.IOException;
+import java.net.DatagramSocket;
 import java.net.Inet4Address;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
 import java.net.SocketException;
 import java.net.URI;
@@ -14,7 +16,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicLong;
 import javafx.animation.KeyFrame;
@@ -129,6 +133,7 @@ public final class DashboardController implements AutoCloseable {
         this.requestGuard = new RequestGuard(config);
         this.webServer = new WebServer(new ServerObserver(), requestGuard);
         appendLog("INFO", "SERVER", "APPLICATION_STARTED", "Dashboard initialized; server is stopped");
+        appendLog("INFO", "SERVER", "IP_AUTO_DETECTED", "Machine 2 IPv4: " + serverIp.get());
         timeline = new Timeline(new KeyFrame(javafx.util.Duration.seconds(1), event -> updateDashboard()));
         timeline.setCycleCount(Timeline.INDEFINITE);
     }
@@ -539,23 +544,25 @@ public final class DashboardController implements AutoCloseable {
     }
 
     private static String findPrivateIpv4() {
+        String routedAddress = findDefaultRouteIpv4();
+        if (routedAddress != null) return routedAddress;
+
         try {
             return NetworkInterface.networkInterfaces()
                     .filter(network -> {
                         try {
-                            // VMware VMnet adapters may be reported as virtual.
-                            // They are valid interfaces for this isolated lab.
                             return network.isUp() && !network.isLoopback();
                         } catch (SocketException exception) {
                             return false;
                         }
                     })
-                    .flatMap(NetworkInterface::inetAddresses)
-                    .filter(address -> address instanceof Inet4Address)
-                    .map(address -> address.getHostAddress())
-                    .filter(DashboardController::isPrivateAddress)
-                    .sorted((left, right) -> Integer.compare(
-                            labAddressPriority(left), labAddressPriority(right)))
+                    .flatMap(network -> network.inetAddresses()
+                            .filter(address -> address instanceof Inet4Address)
+                            .map(address -> new NetworkAddress(network, (Inet4Address) address)))
+                    .filter(candidate -> isUsablePrivateAddress(candidate.address()))
+                    .sorted(Comparator.comparingInt(DashboardController::networkPriority)
+                            .thenComparing(candidate -> candidate.address().getHostAddress()))
+                    .map(candidate -> candidate.address().getHostAddress())
                     .findFirst()
                     .orElse("127.0.0.1");
         } catch (SocketException exception) {
@@ -563,17 +570,49 @@ public final class DashboardController implements AutoCloseable {
         }
     }
 
-    private static int labAddressPriority(String address) {
-        if ("192.168.211.1".equals(address)) return 0;
-        if (address.startsWith("192.168.211.")) return 1;
-        if (address.startsWith("192.168.")) return 2;
-        if (address.startsWith("10.")) return 3;
-        return 4;
+    /**
+     * A UDP connect does not send traffic, but lets the operating system choose
+     * the interface used by its default route. This normally returns the LAN
+     * Ethernet/Wi-Fi address instead of VMware, VPN or loopback adapters.
+     */
+    private static String findDefaultRouteIpv4() {
+        try (DatagramSocket socket = new DatagramSocket()) {
+            socket.connect(new InetSocketAddress("1.1.1.1", 53));
+            InetAddress address = socket.getLocalAddress();
+            if (address instanceof Inet4Address ipv4 && isUsablePrivateAddress(ipv4)) {
+                NetworkInterface network = NetworkInterface.getByInetAddress(ipv4);
+                if (network != null && network.isUp() && !network.isLoopback()) {
+                    return ipv4.getHostAddress();
+                }
+            }
+        } catch (IOException | RuntimeException ignored) {
+            // Offline lab: fall back to enumerating the active interfaces below.
+        }
+        return null;
     }
 
-    private static boolean isPrivateAddress(String address) {
+    private static int networkPriority(NetworkAddress candidate) {
+        NetworkInterface network = candidate.network();
+        String description = (network.getName() + " " + network.getDisplayName())
+                .toLowerCase(Locale.ROOT);
+        boolean virtualName = description.contains("vmware") || description.contains("virtual")
+                || description.contains("vbox") || description.contains("hyper-v")
+                || description.contains("docker") || description.contains("wsl")
+                || description.contains("vpn") || description.contains("tailscale")
+                || description.contains("zerotier");
+        if (!network.isVirtual() && !virtualName) return 0;
+        return 1;
+    }
+
+    private static boolean isUsablePrivateAddress(Inet4Address ipv4) {
+        if (ipv4.isAnyLocalAddress() || ipv4.isLoopbackAddress()
+                || ipv4.isLinkLocalAddress() || ipv4.isMulticastAddress()) return false;
+        String address = ipv4.getHostAddress();
         return address.startsWith("10.") || address.startsWith("192.168.")
                 || address.matches("172\\.(1[6-9]|2\\d|3[01])\\..*");
+    }
+
+    private record NetworkAddress(NetworkInterface network, Inet4Address address) {
     }
 
     public ServerConfig getConfig() { return config; }
